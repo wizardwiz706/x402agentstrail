@@ -6,12 +6,16 @@ const router = Router();
 
 /** POST /verify — verify a payment payload */
 router.post('/verify', async (req: Request, res: Response) => {
+  console.log('[verify] body keys:', Object.keys(req.body ?? {}));
+  console.log('[verify] body:', JSON.stringify(req.body).slice(0, 300));
+
   const { paymentPayload, paymentRequirements } = req.body as {
     paymentPayload: PaymentPayload;
     paymentRequirements: PaymentRequirements;
   };
 
   if (!paymentPayload || !paymentRequirements) {
+    console.log('[verify] 400 — missing paymentPayload or paymentRequirements');
     res.status(400).json({ error: 'paymentPayload and paymentRequirements are required' });
     return;
   }
