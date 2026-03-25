@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { x402Facilitator } from '@x402/core/facilitator';
-import { ExactSvmScheme } from '@x402/svm/exact/facilitator';
+import { ExactSvmScheme, registerExactSvmScheme } from '@x402/svm/exact/facilitator';
 import { toFacilitatorSvmSigner } from '@x402/svm';
 import { BAZAAR } from '@x402/extensions/bazaar';
 import { createKeyPairSignerFromBytes, createSolanaRpc, devnet, mainnet } from '@solana/kit';
@@ -41,19 +41,23 @@ export const facilitator = new x402Facilitator();
 // Register SVM exact scheme for BOTH devnet and mainnet so either network can pay
 const devnetSigner  = toFacilitatorSvmSigner(keypairSigner, devnetRpc);
 const mainnetSigner = toFacilitatorSvmSigner(keypairSigner, mainnetRpc);
-const devnetScheme  = new ExactSvmScheme(devnetSigner);
-const mainnetScheme = new ExactSvmScheme(mainnetSigner);
 
-const facilitatorAny = facilitator as unknown as { register: (n: string[], s: unknown) => typeof facilitator; registerExtension: (e: unknown) => typeof facilitator };
-facilitatorAny
-  .register([SOLANA_DEVNET_CAIP2],  devnetScheme)
-  .register([SOLANA_MAINNET_CAIP2], mainnetScheme)
-  .registerExtension(BAZAAR);
+// registerExactSvmScheme handles V2 CAIP-2 + V1 simple-name networks in one call
+// V1 networks (solana, solana-devnet, solana-testnet) will use devnet signer
+registerExactSvmScheme(facilitator, {
+  signer: devnetSigner,
+  networks: [SOLANA_DEVNET_CAIP2],
+});
+
+// Add V2 mainnet separately (V1 "solana" mainnet not commonly used)
+facilitator.register([SOLANA_MAINNET_CAIP2], new ExactSvmScheme(mainnetSigner));
+
+facilitator.registerExtension(BAZAAR);
 
 console.log(`[facilitator] fee payer:  ${keypairSigner.address}`);
 console.log(`[facilitator] devnet RPC: ${devnetRpcUrl}`);
 console.log(`[facilitator] mainnet RPC: ${mainnetRpcUrl}`);
-console.log(`[facilitator] registered networks: devnet + mainnet`);
+console.log(`[facilitator] registered networks: V2 CAIP-2 devnet+mainnet, V1 solana-devnet+solana+solana-testnet`);
 
 // ─── Bazaar afterSettle hook ──────────────────────────────────────────────────
 
