@@ -1,59 +1,59 @@
 import 'dotenv/config';
 import { x402Facilitator } from '@x402/core/facilitator';
-import { ExactEvmScheme } from '@x402/evm/exact/facilitator';
-import type { FacilitatorEvmSigner } from '@x402/evm';
+import { ExactSvmScheme } from '@x402/svm/exact/facilitator';
+import { toFacilitatorSvmSigner } from '@x402/svm';
 import { BAZAAR } from '@x402/extensions/bazaar';
-import { createWalletClient, createPublicClient, http } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
-import { base, baseSepolia } from 'viem/chains';
+import { createKeyPairSignerFromBytes, createSolanaRpc, devnet, mainnet } from '@solana/kit';
 import { catalogResource } from './hooks/bazaar.js';
 
-// ─── Wallet setup ─────────────────────────────────────────────────────────────
+// ─── Solana wallet setup ───────────────────────────────────────────────────────
 
-const privateKey = (process.env.FACILITATOR_PRIVATE_KEY ?? '0x0000000000000000000000000000000000000000000000000000000000000001') as `0x${string}`;
-const rpcUrl = process.env.EVM_RPC_URL ?? 'https://mainnet.base.org';
+// SOLANA_PRIVATE_KEY_BYTES is a comma-separated list of byte values (Uint8Array)
+// e.g. the output of: [...new Uint8Array(keypair.secretKey)]
+const rawKey = process.env.SOLANA_PRIVATE_KEY_BYTES ?? '';
+if (!rawKey) {
+  console.warn('[facilitator] WARNING: SOLANA_PRIVATE_KEY_BYTES not set — verify/settle will fail');
+}
 
-const account = privateKeyToAccount(privateKey);
+const privateKeyBytes = rawKey ? new Uint8Array(rawKey.split(',').map(Number)) : new Uint8Array(64);
+const keypairSigner = await createKeyPairSignerFromBytes(privateKeyBytes);
 
-// Detect chain from RPC URL
-const chain = rpcUrl.includes('sepolia') ? baseSepolia : base;
+// Build RPCs for both networks
+const devnetRpcUrl = process.env.SOLANA_RPC_URL_DEVNET ?? process.env.SOLANA_RPC_URL ?? 'https://api.devnet.solana.com';
+const mainnetRpcUrl = process.env.SOLANA_RPC_URL_MAINNET ?? 'https://api.mainnet-beta.solana.com';
 
-const publicClient = createPublicClient({
-  chain,
-  transport: http(rpcUrl),
-});
+const devnetRpc  = createSolanaRpc(devnet(devnetRpcUrl));
+const mainnetRpc = createSolanaRpc(mainnet(mainnetRpcUrl));
 
-const walletClient = createWalletClient({
-  account,
-  chain,
-  transport: http(rpcUrl),
-});
+// CAIP-2 identifiers
+const SOLANA_DEVNET_CAIP2  = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+const SOLANA_MAINNET_CAIP2 = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 
-// Compose a FacilitatorEvmSigner from viem public + wallet clients
-// Casts via unknown to avoid viem internal type version discrepancies
-const signer = {
-  getAddresses: () => [account.address] as readonly `0x${string}`[],
-  readContract: publicClient.readContract.bind(publicClient),
-  verifyTypedData: publicClient.verifyTypedData.bind(publicClient),
-  writeContract: walletClient.writeContract.bind(walletClient),
-  sendTransaction: (args: { to: `0x${string}`; data: `0x${string}` }) =>
-    walletClient.sendTransaction(args as Parameters<typeof walletClient.sendTransaction>[0]),
-  waitForTransactionReceipt: async (args: { hash: `0x${string}` }) => {
-    const r = await publicClient.waitForTransactionReceipt(args);
-    return { status: r.status as string };
-  },
-  getCode: publicClient.getCode.bind(publicClient),
-} as unknown as FacilitatorEvmSigner;
+// Primary network (used for health/status reporting)
+const network = (process.env.SOLANA_NETWORK ?? 'devnet') as 'mainnet' | 'devnet';
+const isDevnet = network !== 'mainnet';
+const caip2 = isDevnet ? SOLANA_DEVNET_CAIP2 : SOLANA_MAINNET_CAIP2;
 
 // ─── x402 Facilitator ────────────────────────────────────────────────────────
 
 export const facilitator = new x402Facilitator();
 
-// Register EVM exact scheme for Base (mainnet + sepolia)
-const evmScheme = new ExactEvmScheme(signer);
-facilitator
-  .register([`eip155:${chain.id}`], evmScheme)
+// Register SVM exact scheme for BOTH devnet and mainnet so either network can pay
+const devnetSigner  = toFacilitatorSvmSigner(keypairSigner, devnetRpc);
+const mainnetSigner = toFacilitatorSvmSigner(keypairSigner, mainnetRpc);
+const devnetScheme  = new ExactSvmScheme(devnetSigner);
+const mainnetScheme = new ExactSvmScheme(mainnetSigner);
+
+const facilitatorAny = facilitator as unknown as { register: (n: string[], s: unknown) => typeof facilitator; registerExtension: (e: unknown) => typeof facilitator };
+facilitatorAny
+  .register([SOLANA_DEVNET_CAIP2],  devnetScheme)
+  .register([SOLANA_MAINNET_CAIP2], mainnetScheme)
   .registerExtension(BAZAAR);
+
+console.log(`[facilitator] fee payer:  ${keypairSigner.address}`);
+console.log(`[facilitator] devnet RPC: ${devnetRpcUrl}`);
+console.log(`[facilitator] mainnet RPC: ${mainnetRpcUrl}`);
+console.log(`[facilitator] registered networks: devnet + mainnet`);
 
 // ─── Bazaar afterSettle hook ──────────────────────────────────────────────────
 
@@ -63,4 +63,4 @@ facilitator.onAfterSettle(async ({ paymentPayload, requirements }) => {
   await catalogResource(paymentPayload, requirements, FACILITATOR_URL);
 });
 
-export { account, chain };
+export { keypairSigner as account, caip2 as chain };

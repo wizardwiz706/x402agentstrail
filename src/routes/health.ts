@@ -10,7 +10,7 @@ router.get('/health', (_req: Request, res: Response) => {
     name: 'Agentstrail Facilitator',
     version: '1.0.0',
     facilitatorAddress: account.address,
-    chain: { id: chain.id, name: chain.name },
+    network: chain,
     supported: facilitator.getSupported(),
     timestamp: new Date().toISOString(),
   });
